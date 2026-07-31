@@ -1,0 +1,328 @@
+#!/bin/sh
+#
+# gnome-power-doctor - examine the GNOME power management sequence on FreeBSD.
+#
+# On Linux, GNOME suspends the machine when it calls systemd-logind. FreeBSD has
+# no logind. Therefore the ports tree changes gnome-settings-daemon to use
+# ConsoleKit2. No upstream GNOME document records this change. Thus you have no
+# correct document to read when the display does not blank, or when the machine
+# does not suspend.
+#
+# This script examines each step in the sequence. Then it reports the step that
+# is defective:
+#
+#   gsd-power  ->  ConsoleKit2  ->  polkit  ->  ck-system-suspend
+#              ->  /usr/sbin/zzz  ->  acpiconf -s3
+#
+# The script only reads data. It does not suspend the machine. It does not
+# blank the display.
+#
+# Usage: gnome-power-doctor
+#
+# Start the script from your desktop session, as the user that logged in. Some
+# checks need the session D-Bus and the X display.
+#
+# The script has no minimum version. It operates on FreeBSD 13, 14, and 15, and
+# it uses only base system commands. It reads the state of your system. It does
+# not compare the state against a version number.
+
+PASS=0
+WARN=0
+FAIL=0
+
+ok()   { printf '  \033[32mOK\033[0m    %s\n' "$*"; PASS=$((PASS + 1)); }
+warn() { printf '  \033[33mWARN\033[0m  %s\n' "$*"; WARN=$((WARN + 1)); }
+bad()  { printf '  \033[31mFAIL\033[0m  %s\n' "$*"; FAIL=$((FAIL + 1)); }
+info() { printf '        %s\n' "$*"; }
+head_() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+
+# ---------------------------------------------------------------- environment
+
+head_ "System"
+
+info "$(uname -sr) on $(uname -m)"
+if [ -x /usr/local/bin/gnome-shell ]; then
+	info "gnome-shell $(gnome-shell --version 2>/dev/null | awk '{print $3}')"
+fi
+
+if [ -z "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ]; then
+	warn "DISPLAY and WAYLAND_DISPLAY are not set."
+	info "Start this script from your desktop session. The display checks stop."
+fi
+
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
+	warn "DBUS_SESSION_BUS_ADDRESS is not set. The session bus checks can fail."
+fi
+
+# ------------------------------------------------------------------- daemons
+
+head_ "Daemons"
+
+for d in console-kit-daemon upowerd polkitd dbus-daemon; do
+	if pgrep -q -f "$d"; then
+		ok "$d is in operation"
+	else
+		case "$d" in
+		console-kit-daemon)
+			bad "$d is NOT in operation. No component can suspend the machine"
+			info "Enable it in /etc/rc.conf, or let D-Bus start it."
+			;;
+		polkitd)
+			bad "$d is NOT in operation. polkit denies each suspend request"
+			;;
+		*)
+			warn "$d is NOT in operation"
+			;;
+		esac
+	fi
+done
+
+if pgrep -q -f gsd-power; then
+	ok "gsd-power is in operation"
+else
+	bad "gsd-power is NOT in operation. GNOME cannot act on an idle timeout"
+fi
+
+# ---------------------------------------------------- which backend gsd uses
+
+head_ "Suspend backend"
+
+GSD=""
+for p in /usr/local/libexec/gsd-power /usr/libexec/gsd-power; do
+	[ -x "$p" ] && GSD="$p" && break
+done
+
+if [ -z "$GSD" ]; then
+	bad "Cannot find the gsd-power file. Install gnome-settings-daemon"
+elif strings "$GSD" 2>/dev/null | grep -q 'org.freedesktop.ConsoleKit'; then
+	ok "gsd-power uses ConsoleKit (this is correct on FreeBSD)"
+elif strings "$GSD" 2>/dev/null | grep -q 'org.freedesktop.login1'; then
+	bad "gsd-power uses logind. FreeBSD has no logind"
+	info "This build can never suspend the machine. Install"
+	info "gnome-settings-daemon from ports or pkg, not from a different source."
+else
+	warn "Cannot find the backend that gsd-power uses."
+fi
+
+# ConsoleKit supplies only org.freedesktop.ConsoleKit. An absent login1 is
+# correct here, and it is NOT an error. Report it to prevent a wrong assumption.
+if dbus-send --system --print-reply --dest=org.freedesktop.DBus \
+	/org/freedesktop/DBus org.freedesktop.DBus.ListNames 2>/dev/null |
+	grep -q 'org.freedesktop.login1'; then
+	info "org.freedesktop.login1 is present. This is unusual on FreeBSD, but correct."
+else
+	info "org.freedesktop.login1 is absent. This is correct on FreeBSD, ConsoleKit replaces it."
+fi
+
+CANSUSPEND=$(dbus-send --system --print-reply \
+	--dest=org.freedesktop.ConsoleKit /org/freedesktop/ConsoleKit/Manager \
+	org.freedesktop.ConsoleKit.Manager.CanSuspend 2>/dev/null |
+	awk -F'"' '/string/ {print $2}')
+
+case "$CANSUSPEND" in
+yes) ok "ConsoleKit reports CanSuspend=yes" ;;
+challenge) warn "ConsoleKit reports CanSuspend=challenge. Suspend needs authentication" ;;
+no) bad "ConsoleKit reports CanSuspend=no. Suspend is not available" ;;
+*) bad "Cannot read data from ConsoleKit. Check that console-kit-daemon is in operation" ;;
+esac
+
+# ------------------------------------------------------------------- session
+
+head_ "Session registration"
+
+if command -v ck-list-sessions >/dev/null 2>&1; then
+	SESS=$(ck-list-sessions 2>/dev/null)
+	if [ -z "$SESS" ]; then
+		bad "ConsoleKit has no session. Your login is not registered"
+		info "polkit denies suspend if the session is not registered."
+	else
+		if echo "$SESS" | grep -q "active = TRUE"; then
+			ok "The session is active"
+		else
+			bad "The session is not active. The allow_active rule of polkit does not apply"
+		fi
+		if echo "$SESS" | grep -q "is-local = TRUE"; then
+			ok "The session is local"
+		else
+			warn "The session is not local. A remote session cannot always suspend"
+		fi
+	fi
+else
+	warn "Cannot find ck-list-sessions. The script cannot check the session registration"
+fi
+
+if command -v pkcheck >/dev/null 2>&1; then
+	if pkcheck --action-id org.freedesktop.consolekit.system.suspend \
+		--process $$ >/dev/null 2>&1; then
+		ok "polkit permits suspend for this session"
+	else
+		bad "polkit DENIES suspend for this session"
+		info "Examine /usr/local/share/polkit-1/actions/org.freedesktop.consolekit.policy"
+	fi
+else
+	warn "Cannot find pkcheck. The script cannot check the polkit permission"
+fi
+
+# ------------------------------------------------------------ suspend script
+
+head_ "Suspend backend script"
+
+CKS=""
+for d in /usr/local/lib/ConsoleKit/scripts /usr/lib/ConsoleKit/scripts; do
+	[ -f "$d/ck-system-suspend" ] && CKS="$d/ck-system-suspend" && break
+done
+
+if [ -z "$CKS" ]; then
+	bad "Cannot find ck-system-suspend. ConsoleKit has no method to suspend"
+elif [ -x "$CKS" ]; then
+	ok "ck-system-suspend is present, and you can execute it"
+	SUSPEND_HELPER=$(awk -F'"' '/-x "/ {print $2; exit}' "$CKS")
+	if [ -n "$SUSPEND_HELPER" ]; then
+		if [ -x "$SUSPEND_HELPER" ]; then
+			ok "$SUSPEND_HELPER is present"
+		else
+			bad "$SUSPEND_HELPER is absent. The script exits with code 1 and does nothing"
+		fi
+	fi
+else
+	bad "You cannot execute $CKS"
+fi
+
+# ----------------------------------------------------------------- acpi / S3
+
+head_ "Hardware sleep support"
+
+STATES=$(sysctl -n hw.acpi.supported_sleep_state 2>/dev/null)
+WANTED=$(sysctl -n hw.acpi.suspend_state 2>/dev/null)
+
+if [ -z "$STATES" ]; then
+	bad "hw.acpi.supported_sleep_state is not available. ACPI has no sleep support"
+else
+	info "supported sleep states: $STATES"
+	if echo "$STATES" | grep -q "$WANTED"; then
+		ok "The hardware supports the configured suspend state $WANTED"
+	else
+		bad "The hardware does NOT support the configured suspend state $WANTED. It supports: $STATES"
+		info "Set hw.acpi.suspend_state to a supported state in /etc/sysctl.conf"
+	fi
+fi
+
+info "NOTE: a supported S3 state does not prove that suspend and resume operate."
+info "      Resume is the less reliable part, and NVIDIA graphics make it worse."
+
+# ------------------------------------------------------------ gnome settings
+
+head_ "GNOME idle settings"
+
+if command -v gsettings >/dev/null 2>&1; then
+	IDLE_DELAY=$(gsettings get org.gnome.desktop.session idle-delay 2>/dev/null | awk '{print $NF}')
+	AC_TYPE=$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 2>/dev/null | tr -d "'")
+	AC_TIMEOUT=$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-timeout 2>/dev/null)
+
+	if [ "$IDLE_DELAY" = "0" ]; then
+		warn "idle-delay is 0. The screen can never blank on idle"
+		info "Set it with this command: gsettings set org.gnome.desktop.session idle-delay 300"
+	else
+		ok "idle-delay is ${IDLE_DELAY}s. The screen blanks after this time"
+	fi
+
+	info "sleep-inactive-ac-type = $AC_TYPE (after ${AC_TIMEOUT}s)"
+	if [ "$AC_TYPE" = "nothing" ]; then
+		info "Automatic suspend is disabled. This is correct for a desktop workstation."
+	fi
+else
+	warn "Cannot find gsettings. The script cannot read the GNOME configuration"
+fi
+
+# --------------------------------------------------------------- inhibitors
+
+head_ "Idle inhibitors"
+
+INHIBITORS=$(dbus-send --session --print-reply \
+	--dest=org.gnome.SessionManager /org/gnome/SessionManager \
+	org.gnome.SessionManager.GetInhibitors 2>/dev/null |
+	awk -F'"' '/object path/ {print $2}')
+
+if [ -z "$INHIBITORS" ]; then
+	ok "The session holds no inhibitor"
+else
+	for path in $INHIBITORS; do
+		APP=$(dbus-send --session --print-reply --dest=org.gnome.SessionManager \
+			"$path" org.gnome.SessionManager.Inhibitor.GetAppId 2>/dev/null |
+			awk -F'"' '/string/ {print $2}')
+		REASON=$(dbus-send --session --print-reply --dest=org.gnome.SessionManager \
+			"$path" org.gnome.SessionManager.Inhibitor.GetReason 2>/dev/null |
+			awk -F'"' '/string/ {print $2}')
+		FLAGS=$(dbus-send --session --print-reply --dest=org.gnome.SessionManager \
+			"$path" org.gnome.SessionManager.Inhibitor.GetFlags 2>/dev/null |
+			awk '/uint32/ {print $2}')
+
+		# Flag 8 is INHIBIT_IDLE. This flag stops the idle state of the session,
+		# and thus it stops display blanking, display dimming, and the screensaver.
+		if [ $((FLAGS & 8)) -ne 0 ]; then
+			warn "$APP stops the idle state (flags=$FLAGS): $REASON"
+			info "The screen cannot blank while this inhibitor stays in place."
+		else
+			info "$APP holds flags=$FLAGS: $REASON"
+		fi
+	done
+	info "A browser usually takes an idle inhibitor when it plays media, then"
+	info "releases it. An inhibitor that stays in place is a defect."
+fi
+
+# --------------------------------------------------------------------- dpms
+
+head_ "Display power (DPMS)"
+
+if [ -n "$DISPLAY" ] && command -v xset >/dev/null 2>&1; then
+	if xset q >/dev/null 2>&1; then
+		if xset q | grep -q "DPMS is Enabled"; then
+			ok "DPMS is enabled"
+		else
+			bad "DPMS is disabled. The display can never go to a low-power state"
+			info "Enable it with this command: xset +dpms"
+		fi
+		info "$(xset q | awk '/Monitor is/ {print}' | sed 's/^ *//')"
+		# GNOME controls display blanking with its own idle monitor, and it sets
+		# the timers of the X server to zero. Thus 0/0/0 is correct, not a defect.
+		info "$(xset q | awk '/Standby:/ {print}' | sed 's/^ *//') (zero values are correct with GNOME)"
+	else
+		warn "Cannot connect to the X display '$DISPLAY'. The DPMS checks stop"
+	fi
+else
+	info "No X display is available. The DPMS checks stop"
+fi
+
+if command -v dbus-send >/dev/null 2>&1; then
+	IDLE_MS=$(dbus-send --session --print-reply \
+		--dest=org.gnome.Mutter.IdleMonitor /org/gnome/Mutter/IdleMonitor/Core \
+		org.gnome.Mutter.IdleMonitor.GetIdletime 2>/dev/null |
+		awk '/uint64/ {print $2}')
+	[ -n "$IDLE_MS" ] && info "current session idle time: $((IDLE_MS / 1000))s"
+fi
+
+# ------------------------------------------------------------------ summary
+
+head_ "Summary"
+printf '  %d passed, %d warnings, %d failures\n\n' "$PASS" "$WARN" "$FAIL"
+
+if [ "$FAIL" -gt 0 ]; then
+	echo "  A failed step above gives the cause of the power management fault."
+	exit 1
+fi
+
+if [ "$WARN" -gt 0 ]; then
+	echo "  Each step in the sequence is correct. Examine the warnings. An idle"
+	echo "  inhibitor is the most common cause of a screen that does not blank."
+	exit 0
+fi
+
+cat <<'EOF'
+  Each step in the sequence is correct.
+
+  If the display still does not blank, measure the behaviour. Do not calculate
+  it from other data. Do not touch the machine. Then read the idle counter as
+  it increases past idle-delay, and read the monitor state with "xset q". Each
+  keystroke resets the idle timer and makes the result invalid. This includes
+  the keystrokes that you make in the terminal that you do the test from.
+EOF

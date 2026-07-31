@@ -1,0 +1,69 @@
+# Decisive run, 2026-07-31 (FreeBSD 15.1-RELEASE-p1, gnome-shell 47.10,
+# XLibre, NVIDIA 595.84, Quadro RTX 4000). idle-delay = 300s.
+#
+# Session idle reaches 396s - 96s past the blank threshold - with zero
+# inhibitors held, and the monitor never leaves the On state.
+# The final rows show the idle counter reset by a keystroke.
+#
+idle-delay=uint32 300 idle-dim=true
+10:28:45 idle_ms=13817 monitor=On inhibitors=0
+10:28:55 idle_ms=23871 monitor=On inhibitors=0
+10:29:05 idle_ms=33920 monitor=On inhibitors=0
+10:29:15 idle_ms=43967 monitor=On inhibitors=0
+10:29:25 idle_ms=54011 monitor=On inhibitors=0
+10:29:35 idle_ms=64060 monitor=On inhibitors=0
+10:29:45 idle_ms=74114 monitor=On inhibitors=0
+10:29:55 idle_ms=84167 monitor=On inhibitors=0
+10:30:05 idle_ms=94217 monitor=On inhibitors=0
+10:30:15 idle_ms=104266 monitor=On inhibitors=0
+10:30:26 idle_ms=114318 monitor=On inhibitors=0
+10:30:36 idle_ms=124368 monitor=On inhibitors=0
+10:30:46 idle_ms=134434 monitor=On inhibitors=0
+10:30:56 idle_ms=144478 monitor=On inhibitors=0
+10:31:06 idle_ms=154532 monitor=On inhibitors=0
+10:31:16 idle_ms=164583 monitor=On inhibitors=0
+10:31:26 idle_ms=174651 monitor=On inhibitors=0
+10:31:36 idle_ms=184698 monitor=On inhibitors=0
+10:31:46 idle_ms=194744 monitor=On inhibitors=0
+10:31:56 idle_ms=204789 monitor=On inhibitors=0
+10:32:06 idle_ms=214833 monitor=On inhibitors=0
+10:32:16 idle_ms=224886 monitor=On inhibitors=0
+10:32:26 idle_ms=234941 monitor=On inhibitors=0
+10:32:36 idle_ms=244991 monitor=On inhibitors=0
+10:32:46 idle_ms=255043 monitor=On inhibitors=0
+10:32:56 idle_ms=265098 monitor=On inhibitors=0
+10:33:06 idle_ms=275151 monitor=On inhibitors=0
+10:33:16 idle_ms=285196 monitor=On inhibitors=0
+10:33:26 idle_ms=295249 monitor=On inhibitors=0
+10:33:37 idle_ms=305297 monitor=On inhibitors=0
+10:33:47 idle_ms=315351 monitor=On inhibitors=0
+10:33:57 idle_ms=325404 monitor=On inhibitors=0
+10:34:07 idle_ms=335455 monitor=On inhibitors=0
+10:34:17 idle_ms=345510 monitor=On inhibitors=0
+10:34:27 idle_ms=355564 monitor=On inhibitors=0
+10:34:37 idle_ms=365619 monitor=On inhibitors=0
+10:34:47 idle_ms=375671 monitor=On inhibitors=0
+10:34:57 idle_ms=385724 monitor=On inhibitors=0
+10:35:07 idle_ms=395776 monitor=On inhibitors=0
+10:35:17 idle_ms=85 monitor=On inhibitors=0
+10:35:27 idle_ms=9 monitor=On inhibitors=0
+10:35:37 idle_ms=773 monitor=On inhibitors=0
+10:35:47 idle_ms=20 monitor=On inhibitors=0
+10:35:57 idle_ms=1235 monitor=On inhibitors=0
+10:36:07 idle_ms=2 monitor=On inhibitors=0
+10:36:17 idle_ms=763 monitor=On inhibitors=0
+10:36:27 idle_ms=353 monitor=On inhibitors=0
+10:36:37 idle_ms=1650 monitor=On inhibitors=0
+10:36:48 idle_ms=11700 monitor=On inhibitors=0
+10:36:58 idle_ms=69 monitor=On inhibitors=0
+10:37:08 idle_ms=9153 monitor=On inhibitors=0
+10:37:18 idle_ms=19211 monitor=On inhibitors=0
+10:37:28 idle_ms=29260 monitor=On inhibitors=0
+10:37:38 idle_ms=146 monitor=On inhibitors=0
+10:37:48 idle_ms=3778 monitor=On inhibitors=0
+10:37:58 idle_ms=13834 monitor=On inhibitors=0
+10:38:08 idle_ms=23878 monitor=On inhibitors=0
+10:38:18 idle_ms=33928 monitor=On inhibitors=0
+10:38:28 idle_ms=43983 monitor=On inhibitors=0
+10:38:38 idle_ms=54030 monitor=On inhibitors=0
+DONE

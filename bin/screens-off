@@ -1,0 +1,90 @@
+#!/bin/sh
+#
+# screens-off - use DPMS to set all monitors to a low-power state. The X
+# session and the positions of your windows do not change.
+#
+# The power button of a monitor disconnects the DP link or the HDMI link. DPMS
+# keeps the link and the display mode. Thus the graphics driver does not detect
+# a disconnected monitor, and GNOME does not move your windows. Move the mouse
+# or press a key to set the monitors to the on state again.
+#
+# Usage:
+#   screens-off            blank the displays 1 second after the command
+#   screens-off -d 5       blank the displays 5 seconds after the command
+#   screens-off -n         blank the displays immediately
+#   screens-off -s         show the DPMS state and exit, blank no display
+#
+# The delay is necessary. If you start this script with a keyboard shortcut or
+# from a terminal, the keystroke stays in the X input queue for a short time.
+# The keystroke then sets the display to the on state again. A delay prevents
+# this condition.
+
+set -e
+
+DELAY=1
+STATUS_ONLY=0
+
+usage() {
+	sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'
+	exit "${1:-0}"
+}
+
+while getopts "d:nsh" opt; do
+	case "$opt" in
+	d) DELAY="$OPTARG" ;;
+	n) DELAY=0 ;;
+	s) STATUS_ONLY=1 ;;
+	h) usage 0 ;;
+	*) usage 1 ;;
+	esac
+done
+
+# A keyboard shortcut, cron, or a bare shell can leave DISPLAY unset. Use the
+# local session as the default value. An unset DISPLAY gives an xset error that
+# is difficult to understand.
+[ -n "$DISPLAY" ] || DISPLAY=:0
+export DISPLAY
+
+if ! xset q >/dev/null 2>&1; then
+	echo "screens-off: cannot connect to the X display '$DISPLAY'" >&2
+	echo "screens-off: start this script from your desktop session," >&2
+	echo "             or set DISPLAY. Also set XAUTHORITY if it is necessary." >&2
+	exit 1
+fi
+
+if ! xset q | grep -q "DPMS is Enabled"; then
+	echo "screens-off: DPMS is disabled on this X server. The script enables it." >&2
+	xset +dpms
+fi
+
+if [ "$STATUS_ONLY" -eq 1 ]; then
+	xset q | sed -n '/DPMS/,$p'
+	exit 0
+fi
+
+if [ "$DELAY" -gt 0 ] 2>/dev/null; then
+	printf 'The displays go off in %ss. Move the mouse or press a key to set them on again.\n' "$DELAY"
+	sleep "$DELAY"
+fi
+
+xset dpms force off
+
+# xset returns immediately. Check that the X server entered a low-power state.
+# The X server reports a success code for the request, but an input event can
+# cancel the request.
+n=0
+while [ "$n" -lt 10 ]; do
+	state=$(xset q | awk '/Monitor is/ {print $3}')
+	case "$state" in
+	Off | Standby | Suspend)
+		echo "The displays are in a low-power state (DPMS: $state)."
+		exit 0
+		;;
+	esac
+	n=$((n + 1))
+	sleep 1
+done
+
+echo "screens-off: the displays did not stay off. An input event set them on again." >&2
+echo "screens-off: use a longer delay, for example 'screens-off -d 5'." >&2
+exit 1
