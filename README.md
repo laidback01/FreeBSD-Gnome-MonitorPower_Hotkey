@@ -1,9 +1,7 @@
 # freebsd-gnome-power
 
-Tools to examine and to control GNOME power management on FreeBSD.
+Tools to control GNOME power management for monitors on FreeBSD.
 
-The documentation in this repository uses Simplified Technical English
-(ASD-STE100). Many readers of this repository read English as a second language.
 
 ## Versions
 
@@ -38,7 +36,7 @@ Each log file in `docs/evidence/` comes from this system:
 | Graphics card    | Quadro RTX 4000    |
 
 Read this table as the source of the measurements. Do not read it as a
-requirement.
+requirement. No idea if it works for anyone else... but YMMV.
 
 The **fault** is specific to these versions. On GNOME 47.10 and FreeBSD 15.1,
 the idle timers start, but `gsd-power` does not apply the related actions. Your
@@ -176,12 +174,8 @@ gsettings set "$S" command "$HOME/.local/bin/screens-off -d 1"
 gsettings set "$S" binding '<Super><Alt>b'
 ```
 
-Do not replace the list if you have other custom keyboard shortcuts. Add the new
-item to the list. Then use `custom1`, `custom2`, and the subsequent numbers.
 
 ## Notes from the diagnosis
-
-These facts were difficult to find.
 
 **`org.freedesktop.login1` is not present. This condition is correct.** You find
 nothing when you look for this service. This result appears to show the cause of
