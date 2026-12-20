@@ -1,0 +1,259 @@
+#!/bin/sh
+#
+# screens-idle - set the monitors to a low-power state after no input.
+#
+# Usage:
+#   screens-idle            blank after 30 minutes with no input
+#   screens-idle -m 5       blank after 5 minutes with no input
+#   screens-idle -s         show the idle time and the monitor state, then exit
+#
+# GNOME sets the three X DPMS timers to 0 at start.
+# The X server then does not blank the monitors.
+# gsd-power blanks only after the screensaver is active.
+# This script reads the Mutter idle time.
+# After the limit, the script runs screens-off.
+# Start the script inside the desktop session.
+# Move the mouse or press a key to set the monitors on again.
+#
+# An idle inhibitor (flag 8) keeps the monitors on.
+# A browser takes this inhibitor when it plays media.
+
+# Autostart can start this script with a short PATH.
+# On FreeBSD, xset and dbus-send are in /usr/local/bin.
+PATH="/usr/local/bin:${PATH:-/usr/bin:/bin}"
+export PATH
+
+MINUTES=30
+STATUS_ONLY=0
+
+usage() {
+	sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'
+	exit "${1:-0}"
+}
+
+while getopts "m:sh" opt; do
+	case "$opt" in
+	m) MINUTES="$OPTARG" ;;
+	s) STATUS_ONLY=1 ;;
+	h) usage 0 ;;
+	*) usage 1 ;;
+	esac
+done
+
+case "$MINUTES" in
+''|*[!0-9]*)
+	echo "screens-idle: -m needs a whole number of minutes" >&2
+	exit 1
+	;;
+esac
+
+if [ "$MINUTES" -lt 1 ] || [ "$MINUTES" -gt 1440 ]; then
+	echo "screens-idle: -m must be from 1 to 1440" >&2
+	exit 1
+fi
+
+# A keyboard shortcut or an autostart entry can leave DISPLAY unset.
+[ -n "$DISPLAY" ] || DISPLAY=:0
+export DISPLAY
+
+LIMIT_MS=$((MINUTES * 60 * 1000))
+
+idle_ms() {
+	dbus-send --session --print-reply \
+		--dest=org.gnome.Mutter.IdleMonitor \
+		/org/gnome/Mutter/IdleMonitor/Core \
+		org.gnome.Mutter.IdleMonitor.GetIdletime 2>/dev/null |
+		awk '/uint64/ {print $2; exit}'
+}
+
+monitor_state() {
+	xset q 2>/dev/null | awk '/Monitor is/ {print $3; exit}'
+}
+
+# Return 0 when an application holds INHIBIT_IDLE (flag 8).
+idle_inhibited() {
+	raw=$(dbus-send --session --print-reply \
+		--dest=org.gnome.SessionManager /org/gnome/SessionManager \
+		org.gnome.SessionManager.GetInhibitors 2>/dev/null) || return 1
+	paths=$(printf '%s\n' "$raw" | awk -F'"' '/object path/ {print $2}')
+	for path in $paths; do
+		flags=$(dbus-send --session --print-reply \
+			--dest=org.gnome.SessionManager \
+			"$path" org.gnome.SessionManager.Inhibitor.GetFlags 2>/dev/null |
+			awk '/uint32/ {print $2; exit}')
+		case "$flags" in
+		''|*[!0-9]*) flags=0 ;;
+		esac
+		if [ $((flags & 8)) -ne 0 ]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+screens_off_cmd() {
+	self=$0
+	case "$self" in
+	*/*) ;;
+	*) self=$(command -v -- "$self" 2>/dev/null) || self=$0 ;;
+	esac
+	cmd=$(dirname "$self")/screens-off
+	if [ -x "$cmd" ]; then
+		printf '%s\n' "$cmd"
+		return 0
+	fi
+	command -v screens-off 2>/dev/null
+}
+
+if ! xset q >/dev/null 2>&1; then
+	echo "screens-idle: cannot connect to the X display '$DISPLAY'" >&2
+	echo "screens-idle: start this script from your desktop session." >&2
+	exit 1
+fi
+
+ms=$(idle_ms)
+state=$(monitor_state)
+if [ -z "$ms" ]; then
+	echo "screens-idle: cannot read the Mutter idle time" >&2
+	exit 1
+fi
+
+if [ "$STATUS_ONLY" -eq 1 ]; then
+	printf 'idle time: %ss\n' $((ms / 1000))
+	printf 'limit: %ss\n' $((LIMIT_MS / 1000))
+	printf 'monitor: %s\n' "${state:-unknown}"
+	if idle_inhibited; then
+		echo "inhibitor: yes"
+	else
+		echo "inhibitor: no"
+	fi
+	if [ "$ms" -ge "$LIMIT_MS" ]; then
+		echo "action: blank"
+	else
+		echo "action: wait"
+	fi
+	exit 0
+fi
+
+# One copy only. The directory is under the home directory, so a process
+# that was started from a terminal and a process that was started at login
+# use the same lock. A stale directory from a dead process is removed.
+statedir=${XDG_STATE_HOME:-$HOME/.local/state}
+mkdir -p "$statedir"
+lockdir=$statedir/screens-idle.lock
+# A timer that survived logout holds the old X authority file.
+# The new login must replace that timer. The same login must not.
+takeover=0
+if [ -d "$lockdir" ]; then
+	old=$(cat "$lockdir/pid" 2>/dev/null || true)
+	old_auth=$(cat "$lockdir/xauthority" 2>/dev/null || true)
+	if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then
+		if [ -n "$XAUTHORITY" ] && [ "$old_auth" != "$XAUTHORITY" ]; then
+			takeover=1
+			kill -TERM "$old" 2>/dev/null || true
+			i=0
+			while kill -0 "$old" 2>/dev/null; do
+				i=$((i + 1))
+				if [ "$i" -gt 50 ]; then
+					kill -KILL "$old" 2>/dev/null || true
+					break
+				fi
+				sleep 0.1
+			done
+		else
+			echo "screens-idle: already in operation (pid $old)" >&2
+			exit 0
+		fi
+	fi
+	if [ "$takeover" -eq 0 ]; then
+		rm -rf "$lockdir"
+	fi
+fi
+
+# The old process removes the directory only when the pid file still names it.
+# Wait until that removal is finished, then create the directory.
+i=0
+while [ -d "$lockdir" ]; do
+	i=$((i + 1))
+	if [ "$i" -gt 50 ]; then
+		rm -rf "$lockdir"
+		break
+	fi
+	sleep 0.1
+done
+mkdir "$lockdir" || exit 1
+
+echo $$ > "$lockdir/pid"
+printf '%s\n' "${XAUTHORITY:-}" > "$lockdir/xauthority"
+cleanup() {
+	current=$(cat "$lockdir/pid" 2>/dev/null || true)
+	if [ "$current" = "$$" ]; then
+		rm -rf "$lockdir"
+	fi
+}
+trap cleanup EXIT INT TERM HUP
+
+OFF=$(screens_off_cmd)
+if [ -z "$OFF" ]; then
+	echo "screens-idle: cannot find screens-off" >&2
+	exit 1
+fi
+
+echo "screens-idle: idle $((ms / 1000))s, limit $((LIMIT_MS / 1000))s, monitor ${state:-unknown}"
+echo "screens-idle: in operation. Move the mouse or press a key to set the monitors on again."
+
+# Do not use set -e. A failed D-Bus read must not stop the timer.
+warned=0
+hold_note=0
+
+while true; do
+	if ! xset q >/dev/null 2>&1; then
+		echo "screens-idle: the X display is gone. The script exits." >&2
+		exit 1
+	fi
+
+	ms=$(idle_ms)
+	if [ -z "$ms" ]; then
+		if [ "$warned" -eq 0 ]; then
+			echo "screens-idle: cannot read the Mutter idle time" >&2
+			warned=1
+		fi
+		sleep 30
+		continue
+	fi
+	warned=0
+
+	if [ "$ms" -lt "$LIMIT_MS" ]; then
+		hold_note=0
+		remain=$(( (LIMIT_MS - ms) / 1000 ))
+		if [ "$remain" -gt 30 ]; then
+			sleep 30
+		elif [ "$remain" -lt 1 ]; then
+			sleep 1
+		else
+			sleep "$remain"
+		fi
+		continue
+	fi
+
+	if idle_inhibited; then
+		if [ "$hold_note" -eq 0 ]; then
+			echo "screens-idle: an application holds an idle inhibitor. The monitors stay on."
+			hold_note=1
+		fi
+		sleep 30
+		continue
+	fi
+	hold_note=0
+
+	state=$(monitor_state)
+	if [ "$state" = "On" ]; then
+		# Read the idle time again. Input during the inhibitor check must not blank.
+		ms=$(idle_ms)
+		if [ -n "$ms" ] && [ "$ms" -ge "$LIMIT_MS" ]; then
+			echo "screens-idle: no input for $((ms / 1000))s. The monitors go to a low-power state."
+			"$OFF" -n || echo "screens-idle: the displays did not stay off. The script tries again." >&2
+		fi
+	fi
+	sleep 30
+done

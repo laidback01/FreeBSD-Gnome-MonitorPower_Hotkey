@@ -21,6 +21,11 @@
 
 set -e
 
+# A keyboard shortcut can start this script with a short PATH.
+# On FreeBSD, xset is in /usr/local/bin.
+PATH="/usr/local/bin:${PATH:-/usr/bin:/bin}"
+export PATH
+
 DELAY=1
 STATUS_ONLY=0
 
@@ -38,6 +43,15 @@ while getopts "d:nsh" opt; do
 	*) usage 1 ;;
 	esac
 done
+
+# Reject a delay that is not a whole number. The test "[ -gt ]" treats a
+# decimal or a word as false, and the script then blanks with no delay.
+case "$DELAY" in
+''|*[!0-9]*)
+	echo "screens-off: -d needs a whole number of seconds" >&2
+	exit 1
+	;;
+esac
 
 # A keyboard shortcut, cron, or a bare shell can leave DISPLAY unset. Use the
 # local session as the default value. An unset DISPLAY gives an xset error that
@@ -85,6 +99,7 @@ while [ "$n" -lt 10 ]; do
 	sleep 1
 done
 
-echo "screens-off: the displays did not stay off. An input event set them on again." >&2
-echo "screens-off: use a longer delay, for example 'screens-off -d 5'." >&2
+echo "screens-off: the displays are still on." >&2
+echo "screens-off: DPMS did not hold a low-power state." >&2
+echo "screens-off: an input event can cause this. Use 'screens-off -d 5' and try again." >&2
 exit 1

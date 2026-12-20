@@ -165,10 +165,12 @@ The same session also showed which items were *not* defective:
 - **Not an inhibitor.** The session held no inhibitor for the full measurement.
 - **Not the configuration.** `idle-delay` stayed at a correct value of 300s.
 
-The conclusion is precise. The GNOME idle **timers** operate, but `gsd-power`
-never applies the related **actions**. This is a specific defect, and it is worth
-a bug report. "GNOME power management does not operate on FreeBSD" is not a
-specific defect.
+The conclusion is precise. The GNOME idle **timers** operate. The monitors stay
+on for a known reason. At start, `gsd-power` sets the three X DPMS timers to 0.
+The X server then does not blank the monitors. `gsd-power` sends a blank request
+only after the screensaver is already active. In the measurement, the idle time
+passed `idle-delay` and the DPMS state stayed `On`. "GNOME power management does
+not operate on FreeBSD" is not a specific defect.
 
 ## The part that you can correct today
 
@@ -177,7 +179,14 @@ users want a more simple function than automatic suspend. They want this:
 **set the monitors to a low-power state when I leave my desk. Keep my desktop in
 the same condition.**
 
-`screens-off` does this task. It does not use the GNOME idle path at all.
+`screens-off` does this task when you give the command. It does not use the
+GNOME idle path at all.
+
+`screens-idle` does the same task after a period with no input. The default
+period is 30 minutes. The script reads the Mutter idle time. Mutter already
+counts that time correctly. After the limit, the script runs `screens-off`.
+An idle inhibitor (flag 8) keeps the monitors on. A browser takes that
+inhibitor when it plays media.
 
 The obvious alternative is worse, for this reason. The power button of a monitor
 disconnects the DisplayPort link or the HDMI link. The graphics driver then

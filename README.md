@@ -149,19 +149,49 @@ does not do:
 - **The script checks the result.** The `xset` command reports that the request
   is successful. The `xset` command does not report the state of the display.
   The script reads the DPMS state until the X server reports `Off`, `Standby`,
-  or `Suspend`. The script gives an error message if a display comes on again
-  immediately.
+  or `Suspend`. The script gives an error message if a display does not stay off.
+The message does not assume the cause. An input event is one cause.
+A driver that ignores DPMS is another cause.
+
+### `screens-idle`
+
+This tool sets the monitors to a low-power state after a period with no input.
+The default period is 30 minutes.
+
+```
+screens-idle            # blank after 30 minutes with no input
+screens-idle -m 5       # blank after 5 minutes with no input
+screens-idle -s         # show the idle time and the monitor state, then exit
+```
+
+`screens-off` acts when you give the command. `screens-idle` acts when the idle
+time reaches the limit. Both tools send the same DPMS request.
+
+GNOME sets the three X DPMS timers to 0 at start. The X server then does not
+blank the monitors. `gsd-power` blanks only after the screensaver is active.
+On the machine that supplied the measurements, the idle time passed that limit
+and the monitors stayed on. `screens-idle` does not use that path. It reads the
+Mutter idle time. Then it runs `screens-off`.
+
+An application can hold an idle inhibitor. Flag 8 is that inhibitor. A browser
+takes it when the browser plays media. `screens-idle` leaves the monitors on
+while that inhibitor stays in place.
+
+Start `screens-idle` inside the desktop session. The script stays in operation.
+Move the mouse or press a key to set the monitors on again. The X server does
+that. The script does not send an "on" request.
 
 ## Installation
 
 ```sh
-sh install.sh                  # install the tools in ~/.local/bin
-sh install.sh /usr/local/bin   # or install them in a different directory
+sh install.sh                       # install the tools in ~/.local/bin
+sh install.sh /usr/local/bin        # or install them in a different directory
+sh install.sh --autostart           # also start screens-idle at graphical login
 ```
 
 The default installation writes only to your home directory. It changes no
-system service and no configuration file. Use `doas` if you give a directory
-that your user account cannot write to.
+system service. `--autostart` writes one file in `~/.config/autostart`.
+Use `doas` if you give a directory that your user account cannot write to.
 
 ### Optional: assign a keyboard shortcut
 
@@ -185,8 +215,10 @@ assumption about the necessary bus name. Use this command to find the backend
 that the build of `gsd-power` uses:
 
 ```sh
-strings $(which -a gsd-power) | grep -i consolekit
+strings /usr/local/libexec/gsd-power | grep ConsoleKit
 ```
+
+`gsd-power` is not on `PATH`. It is in `/usr/local/libexec`.
 
 **Automatic suspend is usually not the correct goal on a workstation.** The
 firmware supplies the S3 state if `hw.acpi.supported_sleep_state` contains S3.
@@ -210,9 +242,13 @@ not release is a defect. A defect of this type looks the same as defective power
 management. `gnome-power-doctor` shows each inhibitor with its owner, its reason,
 and its flags.
 
-**In `xset q`, the values `Standby: 0  Suspend: 0  Off: 0` are correct with
-GNOME.** GNOME controls display blanking with its own idle monitor. GNOME sets
-the DPMS timers of the X server to zero. These zero values are not your defect.
+**In `xset q`, the values `Standby: 0  Suspend: 0  Off: 0` come from
+`gsd-power`.** At start, `gsd-power` sets the three X DPMS timers to 0. The X
+server then does not blank the monitors. The zero values are not a value that
+you set by mistake. A later `xset dpms 1800 1800 1800` can set the timers
+again. That X timer does not look at a GNOME idle inhibitor. `screens-idle`
+does. `gsd-power` blanks only after the screensaver is active. If that action
+does not change the DPMS state, use `screens-idle`.
 
 **Measure the idle behaviour. Do not calculate it from other data.** Each input
 resets the session idle timer. This includes the keystrokes that you make in the
